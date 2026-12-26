@@ -60,6 +60,43 @@ class JogoAndroid(base.JogoParado):
         self.textos = {}
         self.prazo, self.pulados = pygame.time.get_ticks(), 0
 
+    def teclas(self):
+        mapa = {"esquerda": self.cfg["k_esquerda"], "direita": self.cfg["k_direita"],
+                "baixo": pygame.K_DOWN, "correr": self.cfg["k_correr"], "pular": self.cfg["k_pular"]}
+        return Teclas(_teclas_reais(), {mapa[b] for b in dedos.values() if b in mapa})
+
+    def aplicar_janela(self):
+        pass  # no celular não existe janela para maximizar
+
+    def botao_em(self, ev):
+        x, y = ev.x * W, ev.y * H
+        for nome in visiveis(self.estado):
+            (cx, cy), r, _ = BOTOES[nome]
+            if (x - cx) ** 2 + (y - cy) ** 2 <= (r + 14) ** 2:
+                return nome
+        return None
+
+    def traduzir(self, ev):
+        if ev.type == pygame.FINGERUP:
+            dedos.pop(ev.finger_id, None)
+        elif ev.type in (pygame.FINGERDOWN, pygame.FINGERMOTION):
+            botao = self.botao_em(ev)
+            novo = botao != dedos.get(ev.finger_id)
+            dedos[ev.finger_id] = botao
+            if novo and botao in ("pular", "pausa"):
+                if botao == "pausa":
+                    tecla = pygame.K_p
+                elif self.estado == "jogando":
+                    tecla = self.cfg["k_pular"]
+                elif self.estado == "fim" or (self.estado == "vitoria" and self.venceu):
+                    tecla = pygame.K_r
+                else:
+                    tecla = pygame.K_RETURN
+                ev = pygame.event.Event(pygame.KEYDOWN, key=tecla)
+        elif ev.type == pygame.KEYDOWN and ev.key == getattr(pygame, "K_AC_BACK", -1):
+            ev = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+        return super().traduzir(ev)
+
     def criar_botao(self, nome, alfa):
         _, r, texto = BOTOES[nome]
         img = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
