@@ -1,7 +1,6 @@
 """Versão Android: carrega plataforma.py e acrescenta controles de toque."""
-import gc
-import math
 import os
+import traceback
 
 # o sensor de movimento não pode virar controle (precisa vir antes do pygame.init)
 os.environ["SDL_ACCELEROMETER_AS_JOYSTICK"] = "0"
@@ -50,8 +49,6 @@ pygame.display.toggle_fullscreen = lambda: 0
 
 
 class JogoAndroid(base.JogoParado):
-    cenarios, antes, atraso = {}, 0, 0.0
-
     def __init__(self):
         super().__init__()
         pygame.key.get_pressed = self.teclas
@@ -61,9 +58,7 @@ class JogoAndroid(base.JogoParado):
         self.nuvem = self.nuvem.convert_alpha()
         self.imagens_botoes = {(n, a): self.criar_botao(n, a) for n in BOTOES for a in (70, 150)}
         self.textos = {}
-        self.cenarios = {}
-        self.antes, self.atraso = pygame.time.get_ticks(), 0.0
-        gc.freeze()  # menos pausas do coletor de memória
+        self.prazo, self.pulados = pygame.time.get_ticks(), 0
 
     def criar_botao(self, nome, alfa):
         _, r, texto = BOTOES[nome]
@@ -88,91 +83,17 @@ class JogoAndroid(base.JogoParado):
         self.tela.blit(sombra, (x + escala, y + escala))
         self.tela.blit(img, (x, y))
 
-    def atualizar(self):
-        # a física anda no tempo real (até 3 passos por desenho), sem câmera lenta
+    def desenhar(self):
+        # celular lento: pula alguns desenhos para o jogo não ficar em câmera lenta
         agora = pygame.time.get_ticks()
-        self.atraso = min(self.atraso + agora - self.antes, 50.0)
-        self.antes = agora
-        while self.atraso >= 15:
-            self.atraso -= 1000 / 60
-            super().atualizar()
-            if self.estado != "jogando":
-                break
-
-    def camada(self, topo, altura, espaco, desenho):
-        """Desenha uma vez um cenário que se repete; depois é só copiar."""
-        img = pygame.Surface((W + espaco, altura)).convert()
-        img.fill((1, 2, 3))
-        for x in range(0, W + 3 * espaco, espaco):
-            desenho(img, x, -topo)
-        img.set_colorkey((1, 2, 3), pygame.RLEACCEL)
-        return img, topo, espaco
-
-    def criar_cenario(self, tema):
-        if tema == 0:
-            ceu = self.ceu.copy()
-            sx, sy = W - 110, 85
-            for i in range(8):
-                c, n = math.cos(i * math.tau / 8), math.sin(i * math.tau / 8)
-                pygame.draw.line(ceu, (255, 224, 90), (sx + c * 48, sy + n * 48), (sx + c * 64, sy + n * 64), 6)
-            pygame.draw.circle(ceu, (255, 224, 90), (sx, sy), 40)
-            pygame.draw.circle(ceu, (255, 244, 160), (sx, sy), 30)
-            camadas = []
-            for fator, cor, raio, espaco in ((0.25, (140, 205, 150), 170, 290), (0.5, (105, 180, 110), 120, 230)):
-                camadas.append((fator, self.camada(
-                    H - 20 - raio, raio + 20, espaco,
-                    lambda im, x, dy, cor=cor, raio=raio: pygame.draw.circle(im, cor, (x, H - 20 + dy), raio))))
-            return ceu, camadas
-
-        _, cima, baixo, _, _, morro, _ = base.TEMAS[tema]
-        ceu = pygame.Surface((W, H)).convert()
-        for i in range(24):
-            ceu.fill([a + (b - a) * i // 23 for a, b in zip(cima, baixo)], (0, i * 20, W, 20))
-
-        def enfeite(im, x, dy):
-            if tema == 3:
-                pygame.draw.rect(im, morro, (x, 170 + dy, 90, 320))
-                for d in (0, 35, 70):
-                    pygame.draw.rect(im, morro, (x + d, 145 + dy, 20, 30))
-                pygame.draw.rect(im, (255, 190, 60), (x + 35, 220 + dy, 18, 30))
-            else:
-                pygame.draw.circle(im, morro, (x, 470 + dy), 130)
-
-        if tema == 3:
-            pygame.draw.circle(ceu, (230, 230, 200), (W - 110, 85), 40)
-        topo = 145 if tema == 3 else 340
-        return ceu, [(0.3, self.camada(topo, H - topo, 180, enfeite))]
-
-    def desenhar_fundo(self, cam, tema=None):
-        tema = self.tema if tema is None else tema
-        if tema not in self.cenarios:
-            self.cenarios[tema] = self.criar_cenario(tema)
-        ceu, camadas = self.cenarios[tema]
-        t, agora = self.tela, pygame.time.get_ticks()
-        t.blit(ceu, (0, 0))
-        if tema == 0:
-            for x, y, vel, fator in ((0, 40, 20, 0.10), (330, 110, 12, 0.07), (620, 60, 28, 0.15), (900, 150, 16, 0.12)):
-                t.blit(self.nuvem, (int((x + agora * vel / 1000 - cam * fator) % (W + 320) - 160), y))
-        for fator, (img, topo, espaco) in camadas:
-            t.blit(img, (-(int(cam * fator) % espaco), topo))
-        if tema == 0:
+        self.prazo += 1000 / 60
+        if agora > self.prazo + 8 and self.pulados < 2:
+            self.pulados += 1
             return
-        for i in range(12):  # menos partículas que no computador
-            x = (i * 137 - int(cam * 0.2)) % W
-            y = H - (agora // (12 + i % 7 * 3) + i * 91) % H
-            if tema == 1:
-                pygame.draw.circle(t, (190, 230, 255), (x, y), 3 + i % 4, 1)
-            elif tema == 2:
-                t.fill((255, 190, 60), (x, y, 4, 4))
-            elif i < 7:
-                y = 60 + i * 30 + (agora // 90 + i) % 5 * 4
-                asa = 6 if (agora // 120 + i) % 2 else -4
-                pygame.draw.lines(t, (0, 0, 0), False, [(x - 12, y - asa), (x, y), (x + 12, y - asa)], 4)
-        if tema < 3:
-            cor = (40, 140, 220) if tema == 1 else (255, 120, 20)
-            for x in range(0, W, 16):
-                y = 450 + int(math.sin(x / 30 + agora / 250) * 6)
-                t.fill(cor, (x, y, 16, H - y))
+        self.pulados = 0
+        if agora - self.prazo > 100:
+            self.prazo = agora
+        super().desenhar()
 
     def mostrar(self):
         for nome in visiveis(self.estado):
@@ -182,5 +103,23 @@ class JogoAndroid(base.JogoParado):
         super().mostrar()
 
 
+def mostrar_erro(texto):
+    """Em vez de só fechar, escreve o erro na tela para dar para tirar um print."""
+    print(texto)
+    pygame.init()
+    tela = _set_mode((W, H), pygame.SCALED | pygame.FULLSCREEN)
+    fonte = pygame.font.Font(None, 20)
+    linhas = [p[i:i + 100] for p in texto.splitlines() for i in range(0, len(p), 100)]
+    tela.fill((0, 0, 0))
+    for n, linha in enumerate(linhas[-26:]):
+        tela.blit(fonte.render(linha, True, (255, 255, 255)), (10, 10 + n * 18))
+    pygame.display.flip()
+    while not any(e.type == pygame.QUIT for e in pygame.event.get()):
+        pygame.time.wait(100)
+
+
 if __name__ == "__main__":
-    JogoAndroid().rodar()
+    try:
+        JogoAndroid().rodar()
+    except Exception:
+        mostrar_erro(traceback.format_exc())
