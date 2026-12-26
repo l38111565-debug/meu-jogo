@@ -1,5 +1,9 @@
 """Versão Android: carrega plataforma.py e acrescenta controles de toque."""
 import os
+
+# o sensor de movimento não pode virar controle (precisa vir antes do pygame.init)
+os.environ["SDL_ACCELEROMETER_AS_JOYSTICK"] = "0"
+
 import pygame
 import plataforma as base
 
@@ -37,11 +41,58 @@ def visiveis(estado):
     return []  # menus, mapa e pausa: basta tocar na tela
 
 
+# tela cheia: o jogo amplia até ocupar a altura toda, e não só 1x ou 2x
+_set_mode = pygame.display.set_mode
+pygame.display.set_mode = lambda tamanho, *a, **k: _set_mode(tamanho, pygame.SCALED | pygame.FULLSCREEN)
+pygame.display.toggle_fullscreen = lambda: 0
+
+
 class JogoAndroid(base.JogoParado):
     def __init__(self):
         super().__init__()
         pygame.key.get_pressed = self.teclas
         self.fonte_toque = pygame.font.Font(None, 40)
+        # desenhos prontos no formato da tela são copiados bem mais rápido
+        self.ceu, self.terra, self.grama = self.ceu.convert(), self.terra.convert(), self.grama.convert()
+        self.nuvem = self.nuvem.convert_alpha()
+        self.imagens_botoes = {(n, a): self.criar_botao(n, a) for n in BOTOES for a in (70, 150)}
+        self.textos = {}
+        self.prazo, self.pulados = pygame.time.get_ticks(), 0
+
+    def criar_botao(self, nome, alfa):
+        _, r, texto = BOTOES[nome]
+        img = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+        pygame.draw.circle(img, (255, 255, 255, alfa), (r, r), r)
+        pygame.draw.circle(img, (35, 25, 50, 160), (r, r), r, 3)
+        letra = self.fonte_toque.render(texto, True, (35, 25, 50))
+        img.blit(letra, letra.get_rect(center=(r, r)))
+        return img.convert_alpha()
+
+    def texto(self, msg, fonte, y, x=None):
+        escala = 3 if fonte is self.fonte_grande else 2
+        chave = (msg, escala)
+        if chave not in self.textos:
+            if len(self.textos) > 200:
+                self.textos.clear()
+            imgs = [fonte.render(msg, False, c) for c in ((255, 255, 255), (35, 25, 50))]
+            self.textos[chave] = [pygame.transform.scale(i, (i.get_width() * escala, i.get_height() * escala))
+                                  for i in imgs]
+        img, sombra = self.textos[chave]
+        x = x if x is not None else (W - img.get_width()) // 2
+        self.tela.blit(sombra, (x + escala, y + escala))
+        self.tela.blit(img, (x, y))
+
+    def desenhar(self):
+        # celular lento: pula alguns desenhos para o jogo não ficar em câmera lenta
+        agora = pygame.time.get_ticks()
+        self.prazo += 1000 / 60
+        if agora > self.prazo + 8 and self.pulados < 2:
+            self.pulados += 1
+            return
+        self.pulados = 0
+        if agora - self.prazo > 100:
+            self.prazo = agora
+        super().desenhar()
 
     def teclas(self):
         mapa = {"esquerda": self.cfg["k_esquerda"], "direita": self.cfg["k_direita"],
@@ -81,15 +132,10 @@ class JogoAndroid(base.JogoParado):
         return super().traduzir(ev)
 
     def mostrar(self):
-        camada = pygame.Surface((W, H), pygame.SRCALPHA)
         for nome in visiveis(self.estado):
-            centro, r, texto = BOTOES[nome]
+            (cx, cy), r, _ = BOTOES[nome]
             alfa = 150 if nome in dedos.values() else 70
-            pygame.draw.circle(camada, (255, 255, 255, alfa), centro, r)
-            pygame.draw.circle(camada, (35, 25, 50, 160), centro, r, 3)
-            letra = self.fonte_toque.render(texto, True, (35, 25, 50))
-            camada.blit(letra, letra.get_rect(center=centro))
-        self.tela.blit(camada, (0, 0))
+            self.tela.blit(self.imagens_botoes[nome, alfa], (cx - r, cy - r))
         super().mostrar()
 
 
