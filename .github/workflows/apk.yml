@@ -15,7 +15,12 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y zip unzip autoconf automake libtool libltdl-dev autopoint pkg-config cmake zlib1g-dev libncurses5-dev libtinfo5 libffi-dev libssl-dev
-          pip install buildozer "cython==0.29.36" setuptools
+          pip install "buildozer==1.6.0" "cython==0.29.36" setuptools
+      - name: Ignorar versões de teste do Android
+        run: |
+          ARQUIVO=$(python -c "import buildozer.targets.android as a; print(a.__file__)")
+          sed -i 's/build_tools_versions.append(parse(version))/if "rc" not in version: build_tools_versions.append(parse(version))/' "$ARQUIVO"
+          grep -n '"rc" not in version' "$ARQUIVO"
       - run: buildozer -v android debug
       - uses: actions/upload-artifact@v4
         with:
