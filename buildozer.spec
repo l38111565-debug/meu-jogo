@@ -5,6 +5,7 @@ package.domain = org.meujogo
 source.dir = .
 source.include_exts = py
 version = 1.0
+icon.filename = %(source.dir)s/icon.png
 requirements = python3==3.10.12,hostpython3==3.10.12,pygame
 orientation = landscape
 fullscreen = 1
